@@ -1,6 +1,7 @@
 """Streamlit presentation for the local opinion analysis workflow."""
 
 import json
+import os
 
 import pandas as pd
 import streamlit as st
@@ -8,6 +9,7 @@ import streamlit as st
 from analysis_engine import analyze_window, build_briefing, extract_topic_evidence
 from autonomous_review import run_review
 from csv_input import load_opinion_csv, sample_csv
+from natural_questions import EXAMPLE, answer_natural
 from opinion_agent import EXAMPLES, answer_question
 from triage import explain_day
 
@@ -222,7 +224,9 @@ def render_analysis(frame, filters, threshold, sidebar_dates):
                 for row in trace["topics"]
             ], hide_index=True, width="stretch")
 
-    st.markdown("#### 舆情问答")
+    _render_natural_question(frame, snapshot)
+
+    st.markdown("#### 快捷问答")
     st.caption("使用当前研判范围，可查话题升温、异常日期、异常话题增量和简报。")
     example = st.selectbox("选择示例问题", EXAMPLES)
     custom = st.text_input("也可以输入一个问题", placeholder="例如：最近一个异常日，哪些话题增量最大？")
@@ -239,3 +243,27 @@ def render_analysis(frame, filters, threshold, sidebar_dates):
     md.download_button("下载 Markdown 简报", brief, "opinion-brief.md", "text/markdown", on_click="ignore")
     js.download_button("下载 JSON 数据", json.dumps(snapshot, ensure_ascii=False, indent=2, allow_nan=False),
                        "opinion-analysis.json", "application/json", on_click="ignore")
+
+
+def _render_natural_question(frame, snapshot):
+    st.markdown("#### 自然语言追问")
+    st.caption("可在问题里指定日期和平台。未指定的条件沿用本页筛选，"
+               "「最近」和「上周」以数据最新日期为基准。")
+    with st.form("natural_opinion_question"):
+        question = st.text_input("输入研判问题", placeholder=EXAMPLE, max_chars=500)
+        use_model = False
+        if os.environ.get("DEEPSEEK_API_KEY"):
+            use_model = st.checkbox("用 DeepSeek 理解问题",
+                                    help="会发送问题和日期范围。上传数据、统计结果和原文留在本机。")
+        submitted = st.form_submit_button("查询")
+    if not submitted:
+        return
+    try:
+        with st.spinner("正在解析问题并查找证据…"):
+            response = answer_natural(question, snapshot, frame, use_model=use_model)
+    except ValueError as exc:
+        st.warning(str(exc))
+        return
+    st.text(response["answer"])
+    for excerpt in response["evidence"]:
+        _show_excerpt(excerpt)
