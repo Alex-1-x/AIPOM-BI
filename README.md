@@ -9,6 +9,9 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\start-dashboard.cmd
 ```
+提示：
+如果你发现打不开的时候：使用仓库自己的 .venv。发现端口上的看板已经在运行时，提示打开现有地址。
+首次下载要先创建 .venv 并安装依赖，之后双击脚本就能启动。
 
 ## 验证异常预警
 
