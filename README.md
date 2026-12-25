@@ -1,2 +1,59 @@
-# AIPOM-BI
-AIPOM-BI: AI Agent based public opinion monitoring system with BI dashboard, supports autonomous data collection, NLP sentiment analysis, risk warning and visual analysis.
+# 智能舆情监测与规划监督 BI 看板
+
+Windows 上双击 `start-dashboard.cmd`，保留命令窗口，在浏览器打开 [本机看板](http://127.0.0.1:8501)。首次打开会生成模拟数据。关闭时在命令窗口按 Ctrl+C。
+
+在另一台 Windows 电脑上安装 Python 3.12 后，在项目目录的 PowerShell 中运行：
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\start-dashboard.cmd
+```
+
+## 验证异常预警
+
+1. 在「舆情概览」保持日期、行业、平台和地域筛选不变，找到「舆情趋势与情感变化」。
+2. 在侧栏把「异常舆情量阈值倍数」设为 1.0，观察总量趋势图的橙色星标，再设为 3.0 比较。阈值升高，异常点应减少或持平。鼠标悬停可查看星标对应的日期和数量。
+3. 用同一浏览器会话对比，避免刷新后更换模拟数据。可分别截两张图，标注「模拟数据演示」和阈值。裁掉浏览器地址栏及可能出现的联系方式、用户名和本机路径。记录你看到的结果和你亲自完成的部分。
+4. 在「监控与处理」的「舆情分析」选择一个话题，查看趋势和分布。处理记录只保存在本次会话。比赛版有 CSV 读取函数，页面当前使用内置模拟数据。
+
+## 智能研判
+
+从左侧导航打开「智能研判」，选择最近 7、30、90 天或侧栏日期。周期以模拟数据最新日期为基准，行业、平台、地域筛选同时应用于本期和上期。报告区分上期为零和数据范围未覆盖上期两种情况。
+
+- 话题表列出提及量、等长周期环比、负面占比、涉及平台数和触发依据。规则命中表示建议人工复核，阈值是演示参数。
+- 选择话题可查看词语和带日期、平台的代表文本。中文分词后按 TF-IDF 和样本相似度排序，最多从近期 300 条去重样本中选取。
+- 页面可下载 Markdown 简报和 JSON。两种导出均包含汇总信息，正文样本仅在页面展示。
+
+## GitHub 与 Agent
+
+### 看板内的问答原型
+
+在「智能研判」选择日期和筛选条件。先问「有哪些异常日期？」，再问「最近一个异常日，哪些话题增量最大？」。异常明细的日期下拉框也会显示同一份话题对比。话题增量为当天数量减前一自然日数量，降温或消失的话题仍会列在明细表中，便于解释总体净变化。此功能提供统计线索供人工复核。
+
+问答通过本地规则将问题交给相应的统计函数。可选示例包括话题升温、异常日期、异常日追溯和生成简报。未匹配的问法会提示可用示例。统计范围由页面控件决定，原型无需模型密钥。
+
+### GitHub Copilot 自定义 Agent 草稿
+
+仓库级配置在 `.github/agents/opinion-review.agent.md`。把它放在目标 GitHub 仓库的同一路径后，可在支持自定义 Agent 的 GitHub Copilot 环境中选择 `opinion-review`，用它检查分析口径、阅读实现和提出改动方案。它是面向代码仓库的协作助手。看板内的舆情问答在 Streamlit 页面中运行。
+
+推荐下一步先接入规范化 CSV，并保留输入校验和模拟数据回归用例。之后可加入复核状态和处置记录，再考虑接入模型工具调用和报告评测。
+
+可以先做展示仓库，放运行说明、模拟数据截图和个人贡献。比赛项目源代码的公开范围由团队和学校确认。
+
+`analysis_engine.py` 可以独立于 Streamlit 使用。Agent 接入时，由应用持有数据表，模型提供日期、筛选条件和阈值，工具只返回分析结果：
+
+```python
+from analysis_engine import analyze_window, build_briefing
+
+snapshot = analyze_window(
+    frame,  # 保留本期和上期的完整 DataFrame，日期列为 pandas datetime
+    "2026-12-01",
+    "2026-12-07",
+    threshold=1.5,
+    filters={"平台": "微博"},
+)
+brief = build_briefing(snapshot)
+```
+
+`snapshot` 可直接转为 JSON，包含日期、筛选范围、异常明细、话题指标和触发规则。接入模型时可先验证它引用的日期和数量与 JSON 一致。当前研判使用统计规则和传统 NLP，在本机运行，无需模型 API 密钥。
