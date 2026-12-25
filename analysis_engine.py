@@ -113,24 +113,30 @@ def _tokens(text):
 
 def extract_topic_evidence(frame, topic, *, limit=3):
     """Rank up to 300 recent unique texts by TF-IDF cosine to their centroid."""
-    rows = frame.loc[frame["话题"].eq(topic), ["日期", "平台", "舆情内容"]]
+    columns = ["日期", "平台", "舆情内容"]
+    if "CSV记录号" in frame:
+        columns.append("CSV记录号")
+    rows = frame.loc[frame["话题"].eq(topic), columns]
     rows = rows.dropna(subset=["舆情内容"]).sort_values("日期", ascending=False, kind="stable")
     candidates = []
     seen = set()
-    for date, platform, content in rows.itertuples(index=False, name=None):
+    for date, platform, content, *reference in rows.itertuples(index=False, name=None):
         if not isinstance(content, str):
             continue
         text = re.sub(r"\s+", " ", content).strip()[:280]
         if not text or text in seen:
             continue
         seen.add(text)
-        candidates.append((date, platform, text))
+        excerpt = {"date": _iso(date), "platform": str(platform), "text": text}
+        if reference and pd.notna(reference[0]):
+            excerpt["record_number"] = int(reference[0])
+        candidates.append(excerpt)
         if len(candidates) == 300:
             break
     if not candidates:
         return {"sample_size": 0, "keywords": [], "excerpts": []}
 
-    documents = [_tokens(text) for _, _, text in candidates]
+    documents = [_tokens(excerpt["text"]) for excerpt in candidates]
     frequencies = Counter(word for doc in documents for word in doc)
     idf = {word: 1 + log((1 + len(documents)) / (1 + df)) for word, df in frequencies.items()}
     centroid = Counter()
@@ -147,10 +153,7 @@ def extract_topic_evidence(frame, topic, *, limit=3):
     return {
         "sample_size": len(candidates),
         "keywords": [word for word, _ in centroid.most_common(8)],
-        "excerpts": [
-            {"date": _iso(candidates[index][0]), "platform": str(candidates[index][1]), "text": candidates[index][2]}
-            for index in ranked[:limit]
-        ],
+        "excerpts": [candidates[index] for index in ranked[:limit]],
     }
 
 
@@ -159,7 +162,7 @@ def _md(value):
     return re.sub(r"([\\`*_{}\[\]()<>#|!])", r"\\\1", " ".join(str(value).split()))
 
 
-def build_briefing(snapshot, *, source="内置模拟数据"):
+def build_briefing(snapshot, *, source=None):
     """Render an aggregate brief without copying the underlying post text."""
     period = snapshot["period"]
     previous = snapshot["previous_period"]
@@ -167,7 +170,7 @@ def build_briefing(snapshot, *, source="内置模拟数据"):
     negative = snapshot["negative_pct"]
     lines = [
         "# 舆情研判简报", "",
-        f"- 数据来源：{_md(source)}",
+        f"- 数据来源：{_md(source or snapshot.get('source', '内置模拟数据'))}",
         f"- 分析日期：{period['start']} 至 {period['end']}（含首尾）",
         f"- 筛选条件：{filters}",
         f"- 本期提及量：{snapshot['count']} 条",

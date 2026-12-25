@@ -7,8 +7,56 @@ import streamlit as st
 
 from analysis_engine import analyze_window, build_briefing, extract_topic_evidence
 from autonomous_review import run_review
+from csv_input import load_opinion_csv, sample_csv
 from opinion_agent import EXAMPLES, answer_question
 from triage import explain_day
+
+
+def _show_excerpt(excerpt):
+    location = f"{excerpt['date']} · {excerpt['platform']}"
+    if "record_number" in excerpt:
+        location += f" · CSV 第 {excerpt['record_number']} 条记录"
+    st.text(location)
+    st.text(excerpt["text"])
+
+
+def _uploaded_dataset():
+    st.caption("必填列：日期、话题、平台、情感倾向、舆情内容。行业、地域可选。")
+    st.caption("支持 UTF-8 和 GB18030 编码，最多 5 MB、30,000 条记录。")
+    st.download_button("下载验收样例 CSV", sample_csv(), "aipom-sample.csv",
+                       "text/csv", on_click="ignore")
+    uploaded = st.file_uploader("上传舆情 CSV", type=["csv"], max_upload_size=5)
+    cached = st.session_state.get("opinion_csv")
+    if uploaded is None:
+        st.session_state.pop("opinion_csv", None)
+        st.session_state.pop("autonomous_review_result", None)
+        st.info("上传文件后即可选择范围并开始研判。")
+        return None
+    content = uploaded.getvalue()
+    if cached is None or cached["content"] != content:
+        st.session_state.pop("opinion_csv", None)
+        st.session_state.pop("autonomous_review_result", None)
+        try:
+            frame = load_opinion_csv(content)
+        except ValueError as exc:
+            st.error(str(exc))
+            return None
+        cached = {"content": content, "frame": frame}
+        st.session_state["opinion_csv"] = cached
+
+    frame = cached["frame"]
+    bounds = (frame["日期"].min().normalize(), frame["日期"].max().normalize())
+    st.text(f"{uploaded.name} · {len(frame):,} 条记录 · {bounds[0]:%Y-%m-%d} 至 {bounds[1]:%Y-%m-%d}")
+    filters = {}
+    for field in ("平台", "行业", "地域"):
+        if field in frame:
+            options = sorted(value for value in frame[field].unique() if value)
+            if options:
+                value = st.selectbox(f"CSV {field}", [None, *options],
+                                     format_func=lambda item: "全部" if item is None else item)
+                if value is not None:
+                    filters[field] = value
+    return frame, filters, bounds
 
 
 def render_autonomous_review(frame, snapshot):
@@ -63,8 +111,7 @@ def render_autonomous_review(frame, snapshot):
             if item["keywords"]:
                 st.text("关键词：" + "、".join(item["keywords"]))
             for excerpt in item["excerpts"]:
-                st.caption(f"{excerpt['date']} · {excerpt['platform']}")
-                st.text(excerpt["text"])
+                _show_excerpt(excerpt)
             if not item["excerpts"]:
                 st.write("没有可用文本。")
 
@@ -82,16 +129,36 @@ def render_autonomous_review(frame, snapshot):
 
 def render_analysis(frame, filters, threshold, sidebar_dates):
     st.subheader("智能研判")
-    st.caption("数据来源：内置模拟数据。沿用侧栏的行业、平台、地域和预警阈值。")
+    source = st.radio("数据来源", ["内置模拟数据", "上传 CSV"], horizontal=True)
+    if source == "上传 CSV":
+        dataset = _uploaded_dataset()
+        if dataset is None:
+            return
+        frame, filters, sidebar_dates = dataset
+        st.caption("使用此处的 CSV 筛选条件和侧栏的预警阈值。最近 N 天以文件最新日期为准。")
+        start_bound, end_bound = sidebar_dates
+        custom_label = "自选 CSV 日期"
+    else:
+        st.session_state.pop("opinion_csv", None)
+        st.caption("沿用侧栏的行业、平台、地域和预警阈值。")
+        custom_label = "侧栏日期"
     end = frame["日期"].max().normalize()
     presets = {"最近 7 天": 7, "最近 30 天": 30, "最近 90 天": 90}
-    selection = st.radio("研判日期范围", [*presets, "侧栏日期"], horizontal=True)
-    if selection == "侧栏日期":
+    selection = st.radio("研判日期范围", [*presets, custom_label], horizontal=True)
+    if selection == "自选 CSV 日期":
+        selected = st.date_input("CSV 日期范围", (start_bound.date(), end_bound.date()),
+                                 min_value=start_bound.date(), max_value=end_bound.date())
+        if len(selected) != 2:
+            st.info("请选完起始日期和结束日期。")
+            return
+        start, end = map(pd.Timestamp, selected)
+    elif selection == "侧栏日期":
         start, end = sidebar_dates
     else:
         start = end - pd.Timedelta(days=presets[selection] - 1)
 
     snapshot = analyze_window(frame, start, end, filters=filters, threshold=threshold)
+    snapshot["source"] = "上传的 CSV" if source == "上传 CSV" else source
     prior = snapshot["previous_period"]
     st.caption(f"本期 {start:%Y-%m-%d} 至 {end:%Y-%m-%d}｜"
                f"等长上期 {prior['start']} 至 {prior['end']}")
@@ -130,10 +197,9 @@ def render_analysis(frame, filters, threshold, sidebar_dates):
         evidence = extract_topic_evidence(scoped, topic)
         if evidence["excerpts"]:
             st.caption(f"从 {evidence['sample_size']} 条去重样本中选取代表文本。")
-            st.write("关键词：" + ("、".join(evidence["keywords"]) or "暂无"))
+            st.text("关键词：" + ("、".join(evidence["keywords"]) or "暂无"))
             for excerpt in evidence["excerpts"]:
-                st.caption(f"{excerpt['date']} · {excerpt['platform']}")
-                st.text(excerpt["text"])
+                _show_excerpt(excerpt)
         else:
             st.info("当前话题没有可展示的文本样本。")
     else:
